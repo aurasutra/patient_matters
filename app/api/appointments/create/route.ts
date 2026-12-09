@@ -31,6 +31,7 @@ export async function POST(request: NextRequest) {
             symptoms = [],
             payment_id,
             payment_status = 'pending',
+            payment_method = 'online',
             razorpay_order_id,
             razorpay_payment_id,
             consent_given_at,
@@ -51,7 +52,7 @@ export async function POST(request: NextRequest) {
 
         // Verify doctor is approved and active
         const [doctorData] = await sql`
-            SELECT d.did
+            SELECT d.did, d.consultation_fee
             FROM doctors d
             JOIN users u ON u.uid = d.uid
             WHERE d.did = ${did}
@@ -70,6 +71,16 @@ export async function POST(request: NextRequest) {
             ? 'offline'
             : 'online';
 
+        const normalizedPaymentMethod = String(payment_method || 'online').toLowerCase() === 'cash'
+            ? 'cash'
+            : 'online';
+
+        if (normalizedPaymentMethod === 'cash' && normalizedMode !== 'offline') {
+            return NextResponse.json({
+                error: 'Cash payment is only available for in-clinic (offline) appointments.',
+            }, { status: 400 });
+        }
+
         // Normalize scheduled time to HH:MM:SS
         const normalizedTime = normalizeTime(scheduled_time);
 
@@ -79,25 +90,100 @@ export async function POST(request: NextRequest) {
             : [];
 
         const complaint = String(chief_complaint || 'General consultation').trim();
-        const effectivePaymentId = payment_id || razorpay_payment_id || null;
-        const effectivePaymentStatus = payment_status || (effectivePaymentId ? 'paid' : 'pending');
+        const effectivePaymentId = normalizedPaymentMethod === 'cash' ? null : (payment_id || razorpay_payment_id || null);
+        const effectivePaymentStatus = normalizedPaymentMethod === 'cash'
+            ? 'pay_at_clinic'
+            : (payment_status || (effectivePaymentId ? 'paid' : 'pending'));
 
-        // Create appointment. `pid` comes from the session, never the body.
-        const [appointment] = await sql`
-            INSERT INTO appointments (
-                pid, did, mode, status, scheduled_date, scheduled_time,
-                chief_complaint, symptoms, payment_id, payment_status,
-                razorpay_payment_id, razorpay_order_id,
-                consent_given_at, consent_ip
-            )
-            VALUES (
-                ${identity.data.pid}, ${did}, ${normalizedMode}, 'scheduled', ${scheduled_date}, ${normalizedTime},
-                ${complaint}, ${symptomsArray.length > 0 ? symptomsArray : null}, ${effectivePaymentId}, ${effectivePaymentStatus},
-                ${effectivePaymentId}, ${razorpay_order_id || null},
-                ${consent_given_at || null}, ${consent_ip || null}
-            )
-            RETURNING *
-        `;
+        // Create appointment atomically; issue sequential token + live ETA for offline visits
+        const appointment = await sql.begin(async (tx: any) => {
+            let tokenNumber: number | null = null;
+            let queuePosition: number | null = null;
+            let estimatedWaitMinutes: number | null = null;
+            let estimatedStartAt: string | null = null;
+            const queueStatus = normalizedMode === 'offline' ? 'waiting' : null;
+
+            if (normalizedMode === 'offline') {
+                const [existingMax] = await tx`
+                    SELECT COALESCE(MAX(token_number), 0)::int AS max_token
+                    FROM appointments
+                    WHERE did = ${did} AND scheduled_date = ${scheduled_date}::date
+                `;
+                const seedToken = Number(existingMax?.max_token || 0) + 1;
+
+                const [qState] = await tx`
+                    INSERT INTO doctor_queue_state (did, queue_date, last_issued_token)
+                    VALUES (${did}, ${scheduled_date}::date, ${seedToken})
+                    ON CONFLICT (did, queue_date)
+                    DO UPDATE SET
+                        last_issued_token = GREATEST(doctor_queue_state.last_issued_token + 1, ${seedToken}),
+                        updated_at = NOW()
+                    RETURNING last_issued_token, avg_consult_minutes
+                `;
+
+                tokenNumber = Number(qState.last_issued_token);
+                const avgMins = Math.max(5, Number(qState.avg_consult_minutes || 15));
+
+                const [aheadRow] = await tx`
+                    SELECT COUNT(*)::int AS ahead
+                    FROM appointments
+                    WHERE did = ${did}
+                      AND scheduled_date = ${scheduled_date}::date
+                      AND mode = 'offline'
+                      AND status NOT IN ('completed', 'cancelled')
+                      AND COALESCE(queue_status, 'waiting') IN ('waiting', 'called')
+                      AND token_number IS NOT NULL
+                      AND token_number < ${tokenNumber}
+                `;
+
+                const aheadCount = Number(aheadRow?.ahead || 0);
+                queuePosition = aheadCount + 1;
+                estimatedWaitMinutes = aheadCount * avgMins;
+
+                const slotIso = `${String(scheduled_date).slice(0, 10)}T${normalizedTime}+05:30`;
+                const slotMs = new Date(slotIso).getTime();
+                const baseMs = Number.isFinite(slotMs) ? Math.max(Date.now(), slotMs) : Date.now();
+                estimatedStartAt = new Date(baseMs + estimatedWaitMinutes * 60_000).toISOString();
+            }
+
+            const [created] = await tx`
+                INSERT INTO appointments (
+                    pid, did, mode, status, scheduled_date, scheduled_time,
+                    chief_complaint, symptoms, payment_id, payment_status,
+                    payment_method, razorpay_payment_id, razorpay_order_id,
+                    token_number, queue_position, queue_status,
+                    estimated_wait_minutes, estimated_start_at,
+                    consent_given_at, consent_ip
+                )
+                VALUES (
+                    ${identity.data.pid}, ${did}, ${normalizedMode}, 'scheduled', ${scheduled_date}, ${normalizedTime},
+                    ${complaint}, ${symptomsArray.length > 0 ? symptomsArray : null}, ${effectivePaymentId}, ${effectivePaymentStatus},
+                    ${normalizedPaymentMethod}, ${effectivePaymentId}, ${razorpay_order_id || null},
+                    ${tokenNumber}, ${queuePosition}, ${queueStatus},
+                    ${estimatedWaitMinutes}, ${estimatedStartAt},
+                    ${consent_given_at || null}, ${consent_ip || null}
+                )
+                RETURNING *
+            `;
+
+            if (normalizedPaymentMethod === 'cash' && created?.aid) {
+                const feeAmount = Number(doctorData?.consultation_fee || 0);
+                await tx`
+                    INSERT INTO finance_transactions (
+                        aid, pid, did, transaction_type, amount,
+                        doctor_net_amount, final_net_amount, platform_fee_applied, payout_fee_amount,
+                        currency, status, payment_method, description, initiated_at
+                    )
+                    VALUES (
+                        ${created.aid}, ${identity.data.pid}, ${did}, 'consultation', ${feeAmount},
+                        ${feeAmount}, ${feeAmount}, 0, 0,
+                        'INR', 'pending', 'cash', 'In-clinic cash consultation (pay at clinic)', NOW()
+                    )
+                `;
+            }
+
+            return created;
+        });
 
         // Fetch doctor's user id/profile and patient's name/profile to generate rich notifications with profile images
         try {
@@ -118,6 +204,8 @@ export async function POST(request: NextRequest) {
             const patientName = patientUser?.name || 'A patient';
             const doctorName = doctorUser?.name ? `Dr. ${doctorUser.name.replace(/^Dr\.?\s+/i, '')}` : 'your doctor';
             const visitType = normalizedMode === 'online' ? 'Online Video Consultation' : 'In-Clinic Visit';
+            const tokenTag = appointment?.token_number ? ` (Token #${appointment.token_number})` : '';
+            const cashTag = normalizedPaymentMethod === 'cash' ? ' · Pay cash at clinic' : '';
 
             const doctorProfileImg = doctorUser?.profile_image_url || null;
             const patientProfileImg = patientUser?.profile_image_url || null;
@@ -125,8 +213,8 @@ export async function POST(request: NextRequest) {
             const notificationInputs: CreateNotificationInput[] = [
                 {
                     uid: identity.data.uid,
-                    title: 'Appointment Booked',
-                    body: `Your ${visitType} with ${doctorName} has been scheduled for ${scheduled_date} at ${scheduled_time}.`,
+                    title: appointment?.token_number ? `Appointment Booked · Token #${appointment.token_number}` : 'Appointment Booked',
+                    body: `Your ${visitType}${tokenTag} with ${doctorName} has been scheduled for ${scheduled_date} at ${scheduled_time}${cashTag}.`,
                     type: 'appointment' as const,
                     actionUrl: NOTIFICATION_URLS.appointments,
                     eventKey: `appointment:${appointment?.aid}:booked`,

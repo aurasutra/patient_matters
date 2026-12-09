@@ -35,12 +35,10 @@ const sql = globalForPostgres.sql ?? postgres({
     prepare: false,
     max: 5,
     idle_timeout: 20,
-    connect_timeout: 10,
+    connect_timeout: 5,
 });
 
 if (process.env.NODE_ENV !== 'production') {
-    // Force recreate the connection during hot-reloads so it picks up the latest config and SSL settings.
-    globalForPostgres.sql = undefined;
     globalForPostgres.sql = sql;
 }
 

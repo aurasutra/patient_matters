@@ -54,11 +54,30 @@ export async function GET() {
                    r.rating as my_review_rating,
                    r.comment as my_review_comment,
                    r.created_at as my_review_created_at,
-                   r.updated_at as my_review_updated_at
+                   r.updated_at as my_review_updated_at,
+                   COALESCE(dqs.current_token, 0)::int as now_serving_token,
+                   COALESCE(dqs.avg_consult_minutes, 15)::int as avg_consult_minutes,
+                   COALESCE(dqs.is_paused, false) as queue_paused,
+                   CASE
+                     WHEN a.mode = 'offline' AND a.token_number IS NOT NULL AND a.status NOT IN ('completed', 'cancelled')
+                     THEN (
+                       SELECT COUNT(*)::int
+                       FROM appointments a2
+                       WHERE a2.did = a.did
+                         AND a2.scheduled_date = a.scheduled_date
+                         AND a2.mode = 'offline'
+                         AND a2.status NOT IN ('completed', 'cancelled')
+                         AND COALESCE(a2.queue_status, 'waiting') IN ('waiting', 'called')
+                         AND a2.token_number IS NOT NULL
+                         AND a2.token_number < a.token_number
+                     )
+                     ELSE 0
+                   END as patients_ahead
             FROM appointments a
             LEFT JOIN finance_transactions ft ON a.aid = ft.aid AND ft.transaction_type = 'consultation'
             LEFT JOIN refund_requests rr ON rr.aid = a.aid
             LEFT JOIN reviews r ON r.aid = a.aid
+            LEFT JOIN doctor_queue_state dqs ON dqs.did = a.did AND dqs.queue_date = a.scheduled_date
             WHERE a.pid = ${pid}
             ORDER BY
               CASE WHEN a.status NOT IN ('completed', 'cancelled') THEN 0 ELSE 1 END ASC,
@@ -117,7 +136,16 @@ export async function GET() {
                 paymentId: apt.paymentId || apt.payment_id,
                 tokenNumber: apt.tokenNumber || apt.token_number,
                 queuePosition: apt.queuePosition || apt.queue_position,
-                estimatedWaitMinutes: apt.estimatedWaitMinutes || apt.estimated_wait_minutes,
+                queueStatus: apt.queue_status || 'waiting',
+                nowServingToken: Number(apt.now_serving_token || 0),
+                patientsAhead: Number(apt.patients_ahead || 0),
+                queuePaused: Boolean(apt.queue_paused),
+                estimatedStartAt: apt.estimated_start_at || null,
+                paymentMethod: apt.payment_method || 'online',
+                estimatedWaitMinutes:
+                    apt.mode === 'offline' && apt.token_number && !['completed', 'cancelled'].includes(apt.status)
+                        ? Number(apt.patients_ahead || 0) * Number(apt.avg_consult_minutes || 15)
+                        : (apt.estimatedWaitMinutes || apt.estimated_wait_minutes),
                 doctorNotes: apt.doctorNotes || apt.doctor_notes,
                 cancellationReason: apt.cancellationReason || apt.cancellation_reason,
                 paidAmount: apt.paidAmount || apt.paid_amount,

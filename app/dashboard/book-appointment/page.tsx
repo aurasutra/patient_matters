@@ -31,6 +31,8 @@ export default function BookAppointmentPage() {
   const [doctorDisplayName, setDoctorDisplayName] = useState('');
   const [loading, setLoading] = useState(true);
   const [mode, setMode] = useState<'online' | 'offline'>('online');
+  const [paymentMethod, setPaymentMethod] = useState<'online' | 'cash'>('online');
+  const [bookedToken, setBookedToken] = useState<number | null>(null);
   const [selectedDate, setSelectedDate] = useState('');
   const [selectedTime, setSelectedTime] = useState('');
   const [chiefComplaint, setChiefComplaint] = useState('');
@@ -50,7 +52,9 @@ export default function BookAppointmentPage() {
   const [customFee, setCustomFee] = useState<number>(0);
 
   const previewBaseFee = customFee;
-  const previewTotal = Math.max(0, previewBaseFee + platformFee - promoDiscount);
+  const effectivePlatformFee = mode === 'offline' && paymentMethod === 'cash' ? 0 : platformFee;
+  const effectiveDiscount = mode === 'offline' && paymentMethod === 'cash' ? 0 : promoDiscount;
+  const previewTotal = Math.max(0, previewBaseFee + effectivePlatformFee - effectiveDiscount);
 
   useEffect(() => {
     if (!promoCode.trim()) {
@@ -172,8 +176,6 @@ export default function BookAppointmentPage() {
     setSubmitBlocked(true);
     setTimeout(() => setSubmitBlocked(false), 10000);
     try {
-      const isLoaded = await loadRazorpayScript();
-      if (!isLoaded) { const msg = await translate('Failed to load payment gateway.'); toast.error(msg); setSubmitting(false); return; }
       const syncResponse = await fetchWithAuth('/api/sync-user', token);
       const syncData = await syncResponse.json();
       const syncUser = syncData.user || syncData;
@@ -183,6 +185,14 @@ export default function BookAppointmentPage() {
       const profileData = await profileResponse.json();
       if (!profileData.success || !profileData.patient) { const msg = await translate('Please complete your profile first'); toast.error(msg); router.push('/dashboard/profile'); setSubmitting(false); return; }
       const pid = profileData.patient.pid;
+
+      if (mode === 'offline' && paymentMethod === 'cash') {
+        await bookAppointment(pid, undefined, 'cash');
+        return;
+      }
+
+      const isLoaded = await loadRazorpayScript();
+      if (!isLoaded) { const msg = await translate('Failed to load payment gateway.'); toast.error(msg); setSubmitting(false); return; }
       const orderResponse = await fetchWithAuth('/api/payments/create-order', token, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ did, promo_code: promoCode, currency: 'INR', receipt: `apt_${Date.now()}`, notes: { pid, consultation_type: mode }, amount: customFee }),
@@ -267,14 +277,29 @@ export default function BookAppointmentPage() {
     } catch { const msg = await translate('Failed to initiate payment'); toast.error(msg); setSubmitting(false); }
   }
 
-  async function bookAppointment(pid: string, paymentId?: string) {
+  async function bookAppointment(pid: string, paymentId?: string, method: 'online' | 'cash' = 'online') {
     try {
       const response = await fetchWithAuth('/api/appointments/create', token, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ did, scheduled_date: selectedDate, scheduled_time: selectedTime, mode, chief_complaint: chiefComplaint, symptoms: symptoms ? symptoms.split(',').map(s => s.trim()) : [], payment_id: paymentId || null, payment_status: paymentId ? 'completed' : 'pending', consent_given_at: new Date().toISOString(), consent_ip: '' }),
+        body: JSON.stringify({
+          did,
+          scheduled_date: selectedDate,
+          scheduled_time: selectedTime,
+          mode,
+          payment_method: method,
+          chief_complaint: chiefComplaint,
+          symptoms: symptoms ? symptoms.split(',').map(s => s.trim()) : [],
+          payment_id: paymentId || null,
+          payment_status: method === 'cash' ? 'pay_at_clinic' : (paymentId ? 'completed' : 'pending'),
+          consent_given_at: new Date().toISOString(),
+          consent_ip: '',
+        }),
       });
       const data = await response.json();
       if (data.success) {
+        if (data.appointment?.token_number) {
+          setBookedToken(Number(data.appointment.token_number));
+        }
         // Trigger appointment notification email for patient and doctor
         try {
           await fetchWithAuth('/api/notifications/send', token, {
@@ -342,6 +367,11 @@ export default function BookAppointmentPage() {
               <CheckCircle2 className="w-10 h-10 text-forest-500" />
             </div>
             <h2 className="headline-lg mb-2"><TranslatedText>Appointment Booked!</TranslatedText></h2>
+            {bookedToken !== null && (
+              <div className="my-3 inline-flex items-center gap-2 rounded-2xl bg-blue-50 border border-blue-200 px-4 py-2 text-blue-700 font-black text-base">
+                <span>Token #{bookedToken}</span>
+              </div>
+            )}
             <p className="body-md text-forest-400"><TranslatedText>Your appointment has been successfully scheduled. Redirecting you to appointments page...</TranslatedText></p>
           </div>
         </div>
@@ -423,7 +453,7 @@ export default function BookAppointmentPage() {
               { value: 'online', Icon: Video, title: 'Online', sub: 'Video consultation' },
               { value: 'offline', Icon: MapPin, title: 'In-Clinic', sub: "Visit doctor's clinic" },
             ] as const).map(({ value, Icon, title, sub }) => (
-              <button key={value} type="button" onClick={() => setMode(value)}
+              <button key={value} type="button" onClick={() => { setMode(value); if (value === 'online') setPaymentMethod('online'); }}
                 className={`w-full flex items-center gap-2 px-3 py-2.5 sm:py-3 rounded-[var(--radius-xl)] border-2 text-sm transition-all duration-200 ${mode === value ? 'border-forest-500 bg-sage-100' : 'border-sage-200 bg-white hover:border-forest-400'}`}>
                 <Icon className={`w-5 h-5 shrink-0 ${mode === value ? 'text-forest-500' : 'text-forest-400'}`} />
                 <div className="text-left">
@@ -466,9 +496,39 @@ export default function BookAppointmentPage() {
           <input type="text" value={symptoms} onChange={(e) => setSymptoms(e.target.value)} placeholder={symptomsPlaceholder} className={inputCls} />
         </div>
 
+        {/* Payment Method (Offline supports Online or Cash at Clinic) */}
+        {mode === 'offline' && (
+          <div>
+            <label className="block text-xs font-bold tracking-wider text-forest-400 mb-3 uppercase">
+              <TranslatedText>PAYMENT OPTION</TranslatedText>
+            </label>
+            <div className="grid grid-cols-2 gap-2 sm:gap-3">
+              {([
+                { value: 'online', title: 'Pay Online Now', sub: 'Razorpay / UPI / Card' },
+                { value: 'cash', title: 'Pay Cash at Clinic', sub: 'Pay doctor directly on visit' },
+              ] as const).map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => setPaymentMethod(opt.value)}
+                  className={`w-full flex flex-col items-start px-3.5 py-2.5 sm:py-3 rounded-[var(--radius-xl)] border-2 text-sm transition-all duration-200 ${
+                    paymentMethod === opt.value
+                      ? 'border-forest-500 bg-sage-100'
+                      : 'border-sage-200 bg-white hover:border-forest-400'
+                  }`}
+                >
+                  <span className="font-semibold text-forest-900"><TranslatedText>{opt.title}</TranslatedText></span>
+                  <span className="text-xs text-forest-400"><TranslatedText>{opt.sub}</TranslatedText></span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* Payment Summary */}
         <div className="rounded-2xl p-4 sm:p-6 bg-sage-100 border border-sage-200">
           <h4 className="flex items-center gap-2 text-sm sm:text-base font-display font-bold text-forest-900 mb-3"><CreditCard className="w-5 h-5 text-forest-500" /> <TranslatedText>Payment Summary</TranslatedText></h4>
+          {!(mode === 'offline' && paymentMethod === 'cash') && (
           <div className="mb-4">
             <label className="block text-xs font-bold tracking-wider text-forest-400 mb-2 uppercase">
               <TranslatedText>PROMO CODE</TranslatedText>
@@ -496,24 +556,25 @@ export default function BookAppointmentPage() {
               </p>
             )}
           </div>
+          )}
           <div className="space-y-2">
             <div className="flex justify-between text-sm text-forest-700">
-              <span><TranslatedText>Consultation Fee</TranslatedText></span><span className="font-semibold">₹{Number(customFee + platformFee).toFixed(2)}</span>
+              <span><TranslatedText>Consultation Fee</TranslatedText></span><span className="font-semibold">₹{Number(customFee + effectivePlatformFee).toFixed(2)}</span>
             </div>
-            {promoDiscount > 0 && (
+            {effectiveDiscount > 0 && (
               <div className="flex justify-between text-sm text-forest-700">
-                <span><TranslatedText>Promo Discount</TranslatedText></span><span className="font-semibold text-green-700">- ₹{promoDiscount.toFixed(2)}</span>
+                <span><TranslatedText>Promo Discount</TranslatedText></span><span className="font-semibold text-green-700">- ₹{effectiveDiscount.toFixed(2)}</span>
               </div>
             )}
             <div className="pt-3 mt-2 border-t border-sage-300">
               <div className="flex justify-between font-black font-display text-forest-500 text-lg sm:text-xl">
-                <span><TranslatedText>Total Amount</TranslatedText></span><span>₹{previewTotal.toFixed(2)}</span>
+                <span><TranslatedText>{mode === 'offline' && paymentMethod === 'cash' ? 'Pay at Clinic (Cash)' : 'Total Amount'}</TranslatedText></span><span>₹{previewTotal.toFixed(2)}</span>
               </div>
             </div>
           </div>
           <div className="flex items-center gap-1.5 mt-3 text-forest-400">
             <ShieldCheck className="w-4 h-4" />
-            <p className="text-xs"><TranslatedText>Secure payment powered by Razorpay</TranslatedText></p>
+            <p className="text-xs"><TranslatedText>{mode === 'offline' && paymentMethod === 'cash' ? 'Token issued immediately; pay cash at clinic desk' : 'Secure payment powered by Razorpay'}</TranslatedText></p>
           </div>
         </div>
 
@@ -550,7 +611,7 @@ export default function BookAppointmentPage() {
         {/* Submit */}
         <button type="submit" disabled={submitting || !consentAgreed}
           className="w-full py-3 sm:py-4 gradient-primary text-white rounded-2xl font-bold text-base sm:text-lg hover:-translate-y-0.5 shadow-primary transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2">
-          {submitting ? (<><Loader2 className="w-6 h-6 animate-spin" /><TranslatedText as="span">Processing Payment...</TranslatedText></>) : (<><TranslatedText as="span">Confirm Booking & Pay</TranslatedText><CheckCircle2 className="w-5 h-5" /></>)}
+          {submitting ? (<><Loader2 className="w-6 h-6 animate-spin" /><TranslatedText as="span">{mode === 'offline' && paymentMethod === 'cash' ? 'Booking Token...' : 'Processing Payment...'}</TranslatedText></>) : (<><TranslatedText as="span">{mode === 'offline' && paymentMethod === 'cash' ? 'Confirm Booking (Pay Cash at Clinic)' : 'Confirm Booking & Pay'}</TranslatedText><CheckCircle2 className="w-5 h-5" /></>)}
         </button>
       </form>
     </div>

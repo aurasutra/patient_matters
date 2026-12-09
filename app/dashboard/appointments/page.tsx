@@ -919,11 +919,11 @@ export default function AppointmentsPage() {
                   <div className="flex justify-between items-center mb-2">
                     <span className="text-xs font-semibold text-forest-600"><TranslatedText>Payment Status</TranslatedText></span>
                     <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[9px] font-black tracking-widest uppercase border ${
-                      selectedAppointment.paymentStatus === 'completed' 
+                      selectedAppointment.paymentStatus === 'completed' || selectedAppointment.paymentStatus === 'paid'
                         ? 'bg-emerald-50 text-emerald-700 border-emerald-200' 
                         : 'bg-amber-50 text-amber-700 border-amber-200'
                     }`}>
-                      <TranslatedText>{selectedAppointment.paymentStatus}</TranslatedText>
+                      <TranslatedText>{selectedAppointment.paymentStatus === 'pay_at_clinic' ? 'Pay Cash at Clinic' : selectedAppointment.paymentStatus}</TranslatedText>
                     </span>
                   </div>
                 )}
@@ -937,26 +937,52 @@ export default function AppointmentsPage() {
 
               {/* In-Clinic Queue Status Card */}
               {selectedAppointment.mode === 'offline' && selectedAppointment.status !== 'cancelled' && selectedAppointment.status !== 'completed' && (
-                <div className="p-4 rounded-2xl bg-blue-50/50 border border-blue-100/60 shadow-sm animate-enter">
-                  <p className="text-[10px] font-black text-blue-500 tracking-widest uppercase mb-3">
-                    <TranslatedText>In-Clinic Queue Status</TranslatedText>
-                  </p>
-                  <div className="grid grid-cols-3 gap-2">
+                <div className="p-4 rounded-2xl bg-blue-50/50 border border-blue-100/60 shadow-sm animate-enter space-y-3">
+                  <div className="flex items-center justify-between">
+                    <p className="text-[10px] font-black text-blue-500 tracking-widest uppercase">
+                      <TranslatedText>In-Clinic Live Queue</TranslatedText>
+                    </p>
+                    {selectedAppointment.queuePaused && (
+                      <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-amber-100 text-amber-700 uppercase">
+                        Paused
+                      </span>
+                    )}
+                    {selectedAppointment.queueStatus === 'called' && (
+                      <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-emerald-100 text-emerald-700 uppercase animate-pulse">
+                        Your Turn!
+                      </span>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                     <div className="text-center bg-white p-2 rounded-xl border border-blue-50 shadow-sm">
-                      <p className="text-base font-black text-blue-700">{selectedAppointment.tokenNumber ?? '—'}</p>
-                      <p className="text-[8px] font-bold text-blue-400 uppercase tracking-wider mt-0.5"><TranslatedText>Token No</TranslatedText></p>
+                      <p className="text-base font-black text-blue-700">#{selectedAppointment.tokenNumber ?? '—'}</p>
+                      <p className="text-[8px] font-bold text-blue-400 uppercase tracking-wider mt-0.5"><TranslatedText>Your Token</TranslatedText></p>
                     </div>
                     <div className="text-center bg-white p-2 rounded-xl border border-blue-50 shadow-sm">
-                      <p className="text-base font-black text-blue-700">{selectedAppointment.queuePosition ?? '—'}</p>
-                      <p className="text-[8px] font-bold text-blue-400 uppercase tracking-wider mt-0.5"><TranslatedText>Queue Pos</TranslatedText></p>
+                      <p className="text-base font-black text-emerald-700">
+                        {selectedAppointment.nowServingToken ? `#${selectedAppointment.nowServingToken}` : '—'}
+                      </p>
+                      <p className="text-[8px] font-bold text-blue-400 uppercase tracking-wider mt-0.5"><TranslatedText>Now Serving</TranslatedText></p>
+                    </div>
+                    <div className="text-center bg-white p-2 rounded-xl border border-blue-50 shadow-sm">
+                      <p className="text-base font-black text-blue-700">{selectedAppointment.patientsAhead ?? 0}</p>
+                      <p className="text-[8px] font-bold text-blue-400 uppercase tracking-wider mt-0.5"><TranslatedText>Ahead</TranslatedText></p>
                     </div>
                     <div className="text-center bg-white p-2 rounded-xl border border-blue-50 shadow-sm">
                       <p className="text-base font-black text-blue-700">
-                        {selectedAppointment.estimatedWaitMinutes ? `${selectedAppointment.estimatedWaitMinutes}m` : '—'}
+                        {selectedAppointment.queueStatus === 'called' || (selectedAppointment.estimatedWaitMinutes ?? 0) === 0
+                          ? 'Next'
+                          : `${selectedAppointment.estimatedWaitMinutes}m`}
                       </p>
                       <p className="text-[8px] font-bold text-blue-400 uppercase tracking-wider mt-0.5"><TranslatedText>Est Wait</TranslatedText></p>
                     </div>
                   </div>
+                  {selectedAppointment.estimatedStartAt && (
+                    <p className="text-[11px] font-semibold text-blue-700/80 text-center">
+                      Est. Consultation Time:{' '}
+                      {new Date(selectedAppointment.estimatedStartAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                    </p>
+                  )}
                 </div>
               )}
 
