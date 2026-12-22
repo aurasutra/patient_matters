@@ -42,7 +42,7 @@
     "dompurify": "^3.5.1",
     "eventemitter3": "^5.0.4",
     "framer-motion": "^10.16.16",
-    "isomorphic-dompurify": "^2.36.0",
+    "isomorphic-dompurify": "^4.10.0",
     "lingo.dev": "^0.125.5",
     "livekit-server-sdk": "^2.19.1",
     "lucide-react": "^1.85.0",
