@@ -28,7 +28,7 @@ const stagger = {
 
 const cardFade = {
   initial: { opacity: 0, y: 24 },
-  whileInView: { opacity: 1, y: 0, transition: { type: 'spring', stiffness: 90, damping: 14 } },
+  whileInView: { opacity: 1, y: 0, transition: { type: 'spring' as const, stiffness: 90, damping: 14 } },
   viewport: { once: true, margin: '-50px' },
 };
 
