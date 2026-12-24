@@ -7,7 +7,7 @@ const panels = [0, 1, 2, 3, 4];
 
 const panelTransition = {
   duration: 0.9,
-  ease: [0.65, 0, 0.35, 1], // Premium brand-style cubic-bezier
+  ease: [0.65, 0, 0.35, 1] as [number, number, number, number], // Premium brand-style cubic-bezier
 };
 
 export default function Preloader() {
