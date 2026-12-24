@@ -52,7 +52,6 @@ function LandingOrchestrator() {
   const [location, setLocation] = useState('');
   const [isSearching, setIsSearching] = useState(false);
   const [doctors, setDoctors] = useState<DoctorWithTranslation[]>([]);
-  const [activeTab, setActiveTab] = useState<'home' | 'services' | 'mic' | 'doctors' | 'profile'>('home');
 
   const { isRecording, isTranscribing, transcript, isSupported, startRecording, stopRecording, resetTranscript } = useVoiceToText();
 
@@ -172,80 +171,6 @@ function LandingOrchestrator() {
 
       {/* 15. Standardized Footer */}
       <Footer />
-
-      {/* Premium Glassmorphic Mobile Bottom Sticky Bar */}
-      <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 md:hidden w-[92%] max-w-[360px] rounded-[24px] bg-white/90 border border-sage-200/60 backdrop-blur-xl shadow-[0_16px_36px_rgba(10,35,20,0.06)] px-2 py-2 flex items-center justify-around gap-1 transition-all duration-300">
-        
-        {/* Home */}
-        <button 
-          onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-          className="flex flex-col items-center justify-center gap-1 text-forest-600/70 hover:text-forest-900 active:scale-95 smooth-transition px-3 py-1 shrink-0 cursor-pointer"
-        >
-          <svg className="w-[15px] h-[15px]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.2}>
-            <path strokeLinecap="round" strokeLinejoin="round" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" />
-          </svg>
-          <span className="text-[7.5px] font-black tracking-wider uppercase">Home</span>
-        </button>
-
-        {/* Specialities */}
-        <button 
-          onClick={() => document.getElementById('specialties')?.scrollIntoView({ behavior: 'smooth' })}
-          className="flex flex-col items-center justify-center gap-1 text-forest-600/70 hover:text-forest-900 active:scale-95 smooth-transition px-3 py-1 shrink-0 cursor-pointer"
-        >
-          <svg className="w-[15px] h-[15px]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.2}>
-            <path strokeLinecap="round" strokeLinejoin="round" d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z" />
-          </svg>
-          <span className="text-[7.5px] font-black tracking-wider uppercase">Services</span>
-        </button>
-
-        {/* Pulsing Voice Trigger (Clean Symmetrical Circular Icon) */}
-        <button 
-          onClick={() => {
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-            setTimeout(() => {
-              handleVoiceToggle();
-            }, 300);
-          }}
-          className={`flex items-center justify-center rounded-full w-[42px] h-[42px] min-w-[42px] min-h-[42px] transition-all duration-300 shrink-0 shadow-[0_6px_16px_rgba(34,133,74,0.25)] border relative cursor-pointer ${
-            isRecording 
-              ? 'bg-red-500 border border-red-400 text-white scale-105 animate-pulse shadow-red-200' 
-              : 'bg-forest-600 border border-forest-500 text-white hover:bg-forest-750 hover:scale-105 active:scale-95'
-          }`}
-        >
-          <svg className="w-[21px] h-[21px] shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.2}>
-            <path strokeLinecap="round" strokeLinejoin="round" d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z" />
-          </svg>
-          {isRecording && (
-            <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 bg-red-600 rounded-full flex items-center justify-center text-[7px] font-black text-white uppercase border border-white animate-ping" />
-          )}
-        </button>
-
-        {/* AI Doctor Match */}
-        <button 
-          onClick={() => {
-            const el = document.getElementById('doctors') || document.getElementById('ai-results');
-            el?.scrollIntoView({ behavior: 'smooth' });
-          }}
-          className="flex flex-col items-center justify-center gap-1 text-forest-600/70 hover:text-forest-900 active:scale-95 smooth-transition px-3 py-1 shrink-0 cursor-pointer"
-        >
-          <svg className="w-[15px] h-[15px]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.2}>
-            <path strokeLinecap="round" strokeLinejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z" />
-          </svg>
-          <span className="text-[7.5px] font-black tracking-wider uppercase">Doctors</span>
-        </button>
-
-        {/* Get Patient App */}
-        <a 
-          href="#download-app"
-          className="flex flex-col items-center justify-center gap-1 text-forest-600/70 hover:text-forest-900 active:scale-95 smooth-transition px-3 py-1 shrink-0"
-        >
-          <svg className="w-[15px] h-[15px]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.2}>
-            <path strokeLinecap="round" strokeLinejoin="round" d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z" />
-          </svg>
-          <span className="text-[7.5px] font-black tracking-wider uppercase">Get App</span>
-        </a>
-
-      </div>
     </div>
   );
 }
