@@ -15,6 +15,7 @@ import { LoaderCircle, Phone, PhoneOff, Video, Volume2 } from 'lucide-react-nati
 import { fetchWithAuth } from '../lib/fetchWithAuth';
 import { callSoundService } from '../lib/callSoundService';
 import { useNotification } from '../lib/NotificationContext';
+import { subscribeToPushReceived } from '../lib/pushNotifications';
 
 type CallStatus = 'ringing' | 'active' | 'rejected' | 'cancelled' | 'expired' | 'ended';
 
@@ -86,7 +87,7 @@ interface CallContextValue {
   initialized: boolean;
   session: CallSessionView | null;
   recentTerminal: CallSessionView | null;
-  refresh: () => Promise<void>;
+  refresh: (force?: boolean) => Promise<void>;
   startCall: (aid: string) => Promise<boolean>;
   acceptCall: () => Promise<void>;
   rejectCall: () => Promise<void>;
@@ -141,12 +142,12 @@ export function CallProvider({ children }: { children: ReactNode }) {
     setRecentTerminal(next.recentTerminal ?? null);
   }, []);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (force = false) => {
     const appState = AppState.currentState;
     if (
       !isSignedInRef.current ||
       inFlightRef.current ||
-      Date.now() < nextAttemptRef.current ||
+      (!force && Date.now() < nextAttemptRef.current) ||
       appState === 'background' ||
       appState === 'inactive'
     ) return;
@@ -232,6 +233,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
       return;
     }
     const initialTimer = setTimeout(() => { void refresh(); }, 0);
+    const interval = setInterval(() => { void refresh(); }, 3000);
     const subscription = AppState.addEventListener('change', (state) => {
       if (state === 'active') {
         failureCountRef.current = 0;
@@ -241,8 +243,18 @@ export function CallProvider({ children }: { children: ReactNode }) {
     });
     return () => {
       clearTimeout(initialTimer);
+      clearInterval(interval);
       subscription.remove();
     };
+  }, [isSignedIn, refresh]);
+
+  useEffect(() => {
+    if (!isSignedIn) return;
+    return subscribeToPushReceived(() => {
+      failureCountRef.current = 0;
+      nextAttemptRef.current = 0;
+      void refresh(true);
+    });
   }, [isSignedIn, refresh]);
 
   const isRinging = displaySession?.status === 'ringing';

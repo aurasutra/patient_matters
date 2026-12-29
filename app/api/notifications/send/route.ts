@@ -4,10 +4,11 @@ import { generateAppointmentCreatedEmail, generatePrescriptionCreatedEmail, gene
 import { formatDate } from '@/lib/formatDate';
 import sql from '@/lib/db';
 import { requireSessionUser, maskAccountNumber } from '@/lib/authz';
-import { DOCTOR_PUSH_CHANNEL, notifyOnce, NOTIFICATION_URLS } from '@/lib/shared/notifications/inApp';
+import { DOCTOR_PUSH_CHANNEL, PATIENT_PUSH_CHANNEL, notifyOnce, NOTIFICATION_URLS } from '@/lib/shared/notifications/inApp';
 import { timingSafeEqual } from 'crypto';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 30;
 
 const ADMIN_NOTIFICATION_EMAILS = (process.env.ADMIN_EMAILS || '')
     .split(',')
@@ -131,6 +132,7 @@ export async function POST(request: NextRequest) {
         }
 
         let results: any[] = [];
+        let notificationsOk = true;
 
         if (type === 'appointment_created') {
             const {
@@ -177,6 +179,66 @@ export async function POST(request: NextRequest) {
                 return NextResponse.json({ success: false, error: 'Patient or doctor email not found' }, { status: 400 });
             }
 
+            try {
+                let aid: string | null = data.appointmentId || data.appointment_id || data.aid || null;
+                if (!aid) {
+                    const [latest] = await sql`
+                        SELECT aid FROM appointments
+                        WHERE pid = ${patientId} AND did = ${doctorId}
+                        ORDER BY created_at DESC
+                        LIMIT 1
+                    `;
+                    aid = latest?.aid || null;
+                }
+                const patientBookedKey = aid
+                    ? `appointment:${aid}:booked`
+                    : `appointment-created:${patientId}:${doctorId}:${appointmentDate}:${appointmentTime}`;
+                const doctorBookedKey = aid
+                    ? `appointment:${aid}:booked`
+                    : `doctor:appointment-created:${patientId}:${doctorId}:${appointmentDate}:${appointmentTime}`;
+                const doctorDisplay = `Dr. ${String(doctor.user.name || 'Doctor').replace(/^Dr\.?\s+/i, '')}`;
+
+                await notifyOnce({
+                    uid: patient.user.uid,
+                    title: 'Appointment Booked',
+                    body: `Your appointment with ${doctorDisplay} on ${appointmentDate} at ${appointmentTime} is confirmed.`,
+                    type: 'appointment',
+                    actionUrl: NOTIFICATION_URLS.appointments,
+                    eventKey: patientBookedKey,
+                    pushChannelId: PATIENT_PUSH_CHANNEL,
+                    metadata: {
+                        appointment_id: aid,
+                        aid,
+                        did: doctorId,
+                        pid: patientId,
+                        doctor_name: doctorDisplay,
+                        image_url: doctor.user.profileImageUrl || null,
+                        avatar_url: doctor.user.profileImageUrl || null,
+                    },
+                });
+                await notifyOnce({
+                    uid: doctor.user.uid,
+                    title: 'New Appointment Booked',
+                    body: `${patient.user.name || 'A patient'} booked an appointment on ${appointmentDate} at ${appointmentTime}.`,
+                    type: 'appointment',
+                    actionUrl: NOTIFICATION_URLS.appointments,
+                    eventKey: doctorBookedKey,
+                    pushChannelId: DOCTOR_PUSH_CHANNEL,
+                    metadata: {
+                        appointment_id: aid,
+                        aid,
+                        did: doctorId,
+                        pid: patientId,
+                        patient_name: patient.user.name || 'Patient',
+                        image_url: patient.user.profileImageUrl || null,
+                        avatar_url: patient.user.profileImageUrl || null,
+                    },
+                });
+            } catch (notifErr) {
+                notificationsOk = false;
+                console.error('Appointment created in-app/push notification failed:', notifErr);
+            }
+
             // Send to both parties simultaneously
             const [patientEmailResult, doctorEmailResult] = await Promise.all([
                 sendEmail({ to: patient.user.email, subject: 'Appointment Confirmed - AuraSutra', html: patientEmailHtml }),
@@ -212,6 +274,49 @@ export async function POST(request: NextRequest) {
                 );
             }
 
+            try {
+                const requestedPrescriptionId = data.prescriptionId || data.prescription_id || null;
+                const [prescription] = requestedPrescriptionId
+                    ? await sql`
+                        SELECT prescription_id
+                        FROM prescriptions
+                        WHERE prescription_id = ${requestedPrescriptionId}
+                          AND pid = ${patientId}
+                          AND did = ${doctorId}
+                        LIMIT 1
+                    `
+                    : await sql`
+                        SELECT prescription_id
+                        FROM prescriptions
+                        WHERE pid = ${patientId}
+                          AND did = ${doctorId}
+                          AND sent_to_patient = true
+                        ORDER BY COALESCE(sent_at, created_at) DESC
+                        LIMIT 1
+                    `;
+                if (prescription?.prescription_id) {
+                    const doctorName = `Dr. ${String(doctor.user.name || 'Doctor').replace(/^Dr\.?\s+/i, '')}`;
+                    await notifyOnce({
+                        uid: patient.user.uid,
+                        title: `New Prescription from ${doctorName}`,
+                        body: `Your prescription for ${diagnosis || 'your consultation'} is ready.`,
+                        type: 'prescription',
+                        actionUrl: NOTIFICATION_URLS.prescriptions,
+                        eventKey: `prescription:${prescription.prescription_id}:sent`,
+                        pushChannelId: PATIENT_PUSH_CHANNEL,
+                        metadata: {
+                            prescription_id: prescription.prescription_id,
+                            doctor_name: doctorName,
+                            image_url: doctor.user.profileImageUrl || null,
+                            avatar_url: doctor.user.profileImageUrl || null,
+                        },
+                    });
+                }
+            } catch (notifErr) {
+                notificationsOk = false;
+                console.error('Prescription in-app notification failed:', notifErr);
+            }
+
             const dashboardLink = `${process.env.APP_URL || process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000'}/dashboard/prescriptions`;
 
             const patientEmailHtml = generatePrescriptionCreatedEmail({
@@ -230,37 +335,6 @@ export async function POST(request: NextRequest) {
             });
             const doctorEmailResult = await sendEmail({ to: doctor.user.email, subject: `Prescription Created for ${patient.user.name} - AuraSutra`, html: doctorEmailHtml });
             results.push({ recipient: 'doctor', email: doctor.user.email, ...doctorEmailResult });
-
-            try {
-                const [prescription] = await sql`
-                    SELECT prescription_id
-                    FROM prescriptions
-                    WHERE pid = ${patientId}
-                      AND did = ${doctorId}
-                      AND sent_to_patient = true
-                    ORDER BY COALESCE(sent_at, created_at) DESC
-                    LIMIT 1
-                `;
-                if (prescription?.prescription_id) {
-                    const doctorName = `Dr. ${String(doctor.user.name || 'Doctor').replace(/^Dr\.?\s+/i, '')}`;
-                    await notifyOnce({
-                        uid: patient.user.uid,
-                        title: `New Prescription from ${doctorName}`,
-                        body: `Your prescription for ${diagnosis || 'your consultation'} is ready.`,
-                        type: 'prescription',
-                        actionUrl: NOTIFICATION_URLS.prescriptions,
-                        eventKey: `prescription:${prescription.prescription_id}:sent`,
-                        metadata: {
-                            prescription_id: prescription.prescription_id,
-                            doctor_name: doctorName,
-                            image_url: doctor.user.profileImageUrl || null,
-                            avatar_url: doctor.user.profileImageUrl || null,
-                        },
-                    });
-                }
-            } catch (notifErr) {
-                console.error('Prescription in-app notification failed:', notifErr);
-            }
         }
 
         else if (type === 'payment_completed') {
@@ -277,6 +351,30 @@ export async function POST(request: NextRequest) {
                     { success: false, error: 'Patient or doctor not found' },
                     { status: 404 }
                 );
+            }
+
+            if (transactionId) {
+                try {
+                    const doctorName = `Dr. ${String(doctor.user.name || 'Doctor').replace(/^Dr\.?\s+/i, '')}`;
+                    await notifyOnce({
+                        uid: patient.user.uid,
+                        title: 'Payment Successful',
+                        body: `INR ${Number(amount || 0).toFixed(2)} paid for your consultation with ${doctorName}.`,
+                        type: 'payment',
+                        actionUrl: NOTIFICATION_URLS.appointments,
+                        eventKey: `payment:${transactionId}:paid`,
+                        pushChannelId: PATIENT_PUSH_CHANNEL,
+                        metadata: {
+                            razorpay_payment_id: transactionId,
+                            doctor_name: doctorName,
+                            image_url: doctor.user.profileImageUrl || null,
+                            avatar_url: doctor.user.profileImageUrl || null,
+                        },
+                    });
+                } catch (notifErr) {
+                    notificationsOk = false;
+                    console.error('Payment in-app notification failed:', notifErr);
+                }
             }
 
             const paymentDate = `${formatDate(new Date())} at ${new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}`;
@@ -327,28 +425,6 @@ export async function POST(request: NextRequest) {
                     ...adminEmailResults[index],
                 })),
             );
-
-            if (transactionId) {
-                try {
-                    const doctorName = `Dr. ${String(doctor.user.name || 'Doctor').replace(/^Dr\.?\s+/i, '')}`;
-                    await notifyOnce({
-                        uid: patient.user.uid,
-                        title: 'Payment Successful',
-                        body: `INR ${Number(amount || 0).toFixed(2)} paid for your consultation with ${doctorName}.`,
-                        type: 'payment',
-                        actionUrl: NOTIFICATION_URLS.appointments,
-                        eventKey: `payment:${transactionId}:paid`,
-                        metadata: {
-                            razorpay_payment_id: transactionId,
-                            doctor_name: doctorName,
-                            image_url: doctor.user.profileImageUrl || null,
-                            avatar_url: doctor.user.profileImageUrl || null,
-                        },
-                    });
-                } catch (notifErr) {
-                    console.error('Payment in-app notification failed:', notifErr);
-                }
-            }
         }
 
         else if (type === 'appointment_status') {
@@ -469,6 +545,7 @@ export async function POST(request: NextRequest) {
                 type: 'appointment',
                 actionUrl: NOTIFICATION_URLS.appointments,
                 eventKey: patientEventKey,
+                pushChannelId: PATIENT_PUSH_CHANNEL,
                 metadata: {
                     appointment_id: appointmentId,
                     aid: appointmentId,
@@ -524,7 +601,7 @@ export async function POST(request: NextRequest) {
             return NextResponse.json({ success: false, error: 'Invalid notification type' }, { status: 400 });
         }
 
-        const allSuccess = results.every(r => r.success);
+        const allSuccess = notificationsOk && results.every(r => r.success !== false);
         return NextResponse.json({
             success: allSuccess,
             results,

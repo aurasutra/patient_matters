@@ -15,9 +15,10 @@ import {
   Modal,
   TouchableWithoutFeedback,
   Alert,
+  AppState,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useLocalSearchParams, useRouter, Stack } from 'expo-router';
+import { useLocalSearchParams, useRouter, useFocusEffect, Stack } from 'expo-router';
 import {
   Send,
   Video,
@@ -36,7 +37,7 @@ import {
 } from 'lucide-react-native';
 import { useAuthToken, usePatientIdentity } from '../../../hooks/stubs';
 import { fetchWithAuth } from '../../../lib/fetchWithAuth';
-import { showChatMessageNotification } from '../../../lib/pushNotifications';
+import { getActiveChatId, setActiveChatId, showChatMessageNotification } from '../../../lib/pushNotifications';
 import { DoctorAvatar } from '../../../components/DoctorAvatar';
 import { useCall } from '../../../components/CallProvider';
 
@@ -174,6 +175,8 @@ export default function AppointmentChatScreen() {
 
   const flatListRef = useRef<FlatList>(null);
   const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const fetchingRef = useRef(false);
+  const notifiedMessageIdsRef = useRef<Set<string>>(new Set());
 
   const fetchMessages = useCallback(async (isInitial = false) => {
     if (!aid || !token) return;
@@ -236,12 +239,14 @@ export default function AppointmentChatScreen() {
         }
         for (const message of freshIncoming) {
           notifiedMessageIdsRef.current.add(String(message.message_id));
-          void showChatMessageNotification({
-            aid: String(aid),
-            title: String(message.sender_name || 'New message'),
-            body: message.content ? message.content.slice(0, 140) : 'Sent an attachment',
-            url: `/chat/${aid}`,
-          });
+          if (AppState.currentState !== 'active' || getActiveChatId() !== String(aid)) {
+            void showChatMessageNotification({
+              aid: String(aid),
+              title: String(message.sender_name || 'New message'),
+              body: message.content ? message.content.slice(0, 140) : 'Sent an attachment',
+              url: `/chat/${aid}`,
+            });
+          }
         }
       }
     } catch (err) {
@@ -251,6 +256,13 @@ export default function AppointmentChatScreen() {
       if (isInitial) setLoading(false);
     }
   }, [aid, token]);
+
+  useFocusEffect(
+    useCallback(() => {
+      setActiveChatId(aid ? String(aid) : null);
+      return () => setActiveChatId(null);
+    }, [aid])
+  );
 
   // Initial fetch; refresh on focus (no constant polling).
   useEffect(() => {

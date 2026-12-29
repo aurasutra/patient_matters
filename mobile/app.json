@@ -11,7 +11,7 @@
       "policy": "appVersion"
     },
     "updates": {
-      "url": "https://u.expo.dev/61634f7e-2d40-4ace-99b4-2c38d635c45b"
+      "url": "https://u.expo.dev/3d8473e8-a37d-40a0-b2e6-778aca9f80f8"
     },
     "androidStatusBar": {
       "barStyle": "light-content",
@@ -123,9 +123,9 @@
       "clerkPublishableKey": "",
       "apiUrl": "",
       "eas": {
-        "projectId": "61634f7e-2d40-4ace-99b4-2c38d635c45b"
+        "projectId": "3d8473e8-a37d-40a0-b2e6-778aca9f80f8"
       }
     },
-    "owner": "biryanidev"
+    "owner": "supxrhero"
   }
 }

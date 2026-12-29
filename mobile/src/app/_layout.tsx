@@ -98,13 +98,31 @@ function RootLayoutNav() {
   }, [getToken, isLoaded, isSignedIn]);
 
   // Tapping a dose reminder or lifecycle push opens the matching mobile route.
+  // Hold cold-start taps until Clerk is loaded and signed in so the auth redirect
+  // effect does not overwrite the destination route.
+  const pendingTapRef = React.useRef<{ url: string; data?: Record<string, any>; at: number } | null>(null);
+  const [tapVersion, setTapVersion] = React.useState(0);
+
   useEffect(() => {
-    if (!isLoaded) return;
     return subscribeToDoseNotificationTaps((url, data) => {
-      const href = toMobileNotificationHref(url, data);
-      if (href) router.push(href as any);
+      pendingTapRef.current = { url, data, at: Date.now() };
+      setTapVersion((n) => n + 1);
     });
-  }, [isLoaded, router]);
+  }, []);
+
+  useEffect(() => {
+    if (!isLoaded || !isSignedIn) return;
+    const pending = pendingTapRef.current;
+    if (!pending) return;
+    pendingTapRef.current = null;
+    if (Date.now() - pending.at > 15 * 60 * 1000) return;
+    const href = toMobileNotificationHref(pending.url, pending.data);
+    if (!href) return;
+    const timer = setTimeout(() => {
+      router.push(href as any);
+    }, 200);
+    return () => clearTimeout(timer);
+  }, [isLoaded, isSignedIn, tapVersion, router]);
 
   // OTA: pick up published JS/asset updates on launch (no-op in dev / missing native module).
   useEffect(() => {

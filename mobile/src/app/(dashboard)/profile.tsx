@@ -219,7 +219,7 @@ export default function ProfilePage() {
   const performLogout = async () => {
     setSigningOut(true);
     try {
-      await unregisterPushNotifications(getToken);
+      await unregisterPushNotifications(getToken).catch(() => {});
       await signOut();
       router.replace('/sign-in');
     } catch {
@@ -247,6 +247,7 @@ export default function ProfilePage() {
         setDeletingAccount(false);
         return;
       }
+      await unregisterPushNotifications(getToken).catch(() => {});
       await signOut();
       router.replace('/sign-in');
     } catch {

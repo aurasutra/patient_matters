@@ -141,7 +141,7 @@ export default function NotificationsPage() {
                   if (!notification.is_read) {
                     void markAsRead(notification.notification_id);
                   }
-                  const href = toMobileNotificationHref(notification.action_url);
+                  const href = toMobileNotificationHref(notification.action_url, meta && typeof meta === 'object' ? meta : null);
                   if (href) router.push(href);
                 }}
                 activeOpacity={0.85}

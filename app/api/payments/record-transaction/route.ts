@@ -3,7 +3,7 @@ import crypto from 'crypto';
 import { verifyClerkUser } from '@/lib/clerk-verify';
 import sql from '@/lib/db';
 import { computePaymentSplit } from '@/lib/paymentPolicy';
-import { notifyOnce, NOTIFICATION_URLS, DOCTOR_PUSH_CHANNEL } from '@/lib/shared/notifications/inApp';
+import { notifyOnce, NOTIFICATION_URLS, DOCTOR_PUSH_CHANNEL, PATIENT_PUSH_CHANNEL } from '@/lib/shared/notifications/inApp';
 import { sendEmail } from '@/lib/shared/notifications/email';
 import { recordConsultationWalletEntries } from '@/lib/wallet';
 
@@ -230,6 +230,7 @@ export async function POST(request: NextRequest) {
           type: 'payment',
           actionUrl: NOTIFICATION_URLS.appointments,
           eventKey: `payment:${razorpay_payment_id}:${status}`,
+          pushChannelId: PATIENT_PUSH_CHANNEL,
           metadata: {
             transaction_id: consultationTx.transaction_id,
             razorpay_payment_id,

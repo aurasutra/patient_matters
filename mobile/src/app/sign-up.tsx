@@ -19,6 +19,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Eye, EyeOff } from 'lucide-react-native';
 import { COLORS, FONTS } from '../constants/theme';
 import { fetchWithAuth } from '../lib/fetchWithAuth';
+import { unregisterPushNotifications } from '../lib/pushNotifications';
 import { useNotification } from '../lib/NotificationContext';
 import { AuthBadge } from '../components/AuthBadge';
 import { GoogleSignInButton } from '../components/GoogleSignInButton';
@@ -160,6 +161,7 @@ export default function SignUpScreen() {
       const token = await clerk.session?.getToken();
       const res = await fetchWithAuth('/api/dev-sync-user', token, { method: 'POST' });
       if (res.status === 403) {
+        await unregisterPushNotifications(async () => (await clerk.session?.getToken()) ?? null).catch(() => {});
         await clerk.signOut();
         showAlert('Doctor Account Detected', 'This account is registered as a doctor. Please open the Doctor App to sign in.');
         return;

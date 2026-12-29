@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 // Stub hooks for the Expo RN application
 import { useLanguage as useLanguageContext } from '../lib/LanguageContext';
+import { unregisterPushNotifications } from '../lib/pushNotifications';
 
 export function useLanguage() {
   const { locale, setLocale, t, translate, locales, localeInfo } = useLanguageContext();
@@ -91,7 +92,7 @@ function computePatientCompleteness(userObj: any, patientObj: any): { pct: numbe
 
 export function usePatientIdentity(token: any) {
   const { user } = useUser();
-  const { signOut } = useAuth();
+  const { signOut, getToken } = useAuth();
   const clerkId = user?.id || '';
   const [data, setData] = useState<any>(() =>
     clerkId && cachedIdentity && cachedIdentity.clerkId === clerkId
@@ -99,6 +100,10 @@ export function usePatientIdentity(token: any) {
       : { uid: null, pid: null }
   );
   const [isLoading, setIsLoading] = useState(() => !clerkId || !cachedIdentity || cachedIdentity.clerkId !== clerkId);
+  const getTokenRef = useRef(getToken);
+  useEffect(() => {
+    getTokenRef.current = getToken;
+  }, [getToken]);
 
   useEffect(() => {
     if (!user?.id) {
@@ -145,6 +150,7 @@ export function usePatientIdentity(token: any) {
         }
 
         if (res.status === 403 || body?.code === 'ROLE_MISMATCH') {
+          await unregisterPushNotifications(() => getTokenRef.current()).catch(() => {});
           await signOut();
           if (globalShowAlert) {
             globalShowAlert('Doctor Account Detected', 'This account is registered as a doctor. Please use the doctor app to sign in.');

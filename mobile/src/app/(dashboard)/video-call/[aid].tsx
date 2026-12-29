@@ -41,7 +41,7 @@ export default function VideoCallPage() {
   const router = useRouter();
   const token = useAuthToken();
   const { data: identity, isLoading: isIdentityLoading } = usePatientIdentity(token);
-  const { initialized, session, recentTerminal, endCall, cancelCall } = useCall();
+  const { initialized, session, recentTerminal, endCall, cancelCall, refresh } = useCall();
 
   const [liveToken, setLiveToken] = useState<string | null>(null);
   const [joined, setJoined] = useState(false);
@@ -61,6 +61,10 @@ export default function VideoCallPage() {
   const currentSession = session?.aid === String(aid) ? session : null;
   const activeSession = currentSession?.status === 'active' ? currentSession : null;
   const waiting = currentSession?.status === 'ringing';
+
+  useEffect(() => {
+    void refresh(true);
+  }, [aid, refresh]);
 
   const identityUid = identity?.uid;
   const stableUserID = useMemo(() => {
